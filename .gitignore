@@ -1,0 +1,23 @@
+# Go
+/bin/
+/dist/
+/build/
+/out/
+*.exe
+*.test
+*.prof
+coverage.*
+
+# Editor/OS
+.DS_Store
+.idea/
+.vscode/
+
+# Modules
+vendor/
+
+# Env
+.env
+
+# Node
+node_modules/

@@ -1,0 +1,64 @@
+{{ define "iframe.html" -}}
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Captcha</title>
+<style>
+body{margin:0;background:#08131d;color:#e6f0ff;font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+.wrap{padding:14px}
+.box{background:#0a1724;border:1px solid #1b2e43;border-radius:12px;padding:14px}
+h3{margin:6px 0 12px}
+.slider{width:100%}
+.target{font-family:ui-monospace,Menlo,Consolas,monospace;background:#061423;border:1px solid #12253a;padding:6px 8px;border-radius:8px}
+.note{color:#9fb3c8;font-size:13px;margin-top:8px}
+.ok{color:#8ff0a4}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="box">
+    <h3>Совместите слайдер с целью</h3>
+    <div>Цель: <span id="t" class="target"></span></div>
+    <input id="s" class="slider" type="range" min="0" max="10000" step="1"/>
+    <div class="note">Данные отправляются компактно (14 бит) через <code>postMessage</code> → родитель → WS → сервер.</div>
+    <div id="status" class="note"></div>
+  </div>
+</div>
+<script>
+const challenge_id = {{ printf "%q" .ChallengeID }};
+const target = {{ .Target }};
+document.getElementById('t').textContent = (target/100).toFixed(2) + '%';
+
+const slider = document.getElementById('s');
+const statusEl = document.getElementById('status');
+
+function pack14bits(value){
+  if (value < 0) value = 0;
+  if (value > 10000) value = 10000;
+  const lo = value & 0xFF;
+  const hi = (value >> 8) & 0x3F;
+  return (hi<<8) | lo;
+}
+
+function send(value){
+  const packed = pack14bits(value);
+  window.top.postMessage({type:'captcha:sendData', challenge_id, packed}, '*');
+}
+
+slider.addEventListener('input', ()=>{ send(parseInt(slider.value,10)); });
+
+window.addEventListener('message', (e)=>{
+  const msg = e.data;
+  if (msg && msg.type === 'captcha:serverData' && msg.data && msg.data.result){
+    const c = msg.data.result.confidence_percent||0;
+    statusEl.innerHTML = '<span class="ok">Проверено: ' + c + '%</span>';
+  }
+});
+
+send(0);
+</script>
+</body>
+</html>
+{{- end }}

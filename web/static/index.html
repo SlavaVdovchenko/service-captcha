@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Demo Balancer + Captcha</title>
+<style>
+body{font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif;margin:0;padding:24px;background:#0b0f14;color:#e9eef5}
+.container{max-width:900px;margin:0 auto}
+.card{background:#0e1620;border:1px solid #1b2a3a;border-radius:12px;padding:18px;margin-bottom:16px;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+h1{font-weight:700;margin:0 0 10px}
+.btn{appearance:none;border:1px solid #26435f;background:#132738;color:#d7ecff;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer}
+.btn:active{transform:translateY(1px)}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.log{font-family:ui-monospace,Menlo,Consolas,monospace;background:#071017;border-radius:8px;padding:10px;height:180px;overflow:auto;border:1px solid #122233}
+iframe{width:100%;height:260px;border:1px solid #203040;border-radius:10px;background:#0b1620}
+.note{color:#9fb3c8;font-size:14px}
+kbd{background:#162536;border:1px solid #25425f;border-bottom-width:2px;border-radius:6px;padding:0 6px;margin:0 2px}
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="card">
+    <h1>Demo: iframe + postMessage → WebSocket → Captcha gRPC stream</h1>
+    <div class="row">
+      <label for="complexity">complexity (0..100):</label>
+      <input id="complexity" type="number" min="0" max="100" value="30" style="width:90px"/>
+      <button id="new" class="btn">Получить новую капчу</button>
+    </div>
+    <p class="note">Фронтенд: iframe инлайн-HTML (CSS/JS внутри). postMessage от iframe уходит в родителя, тот отправляет бинарь в <kbd>WebSocket</kbd> (путь берётся с сервера).</p>
+    <div id="frameWrap"></div>
+  </div>
+  <div class="card">
+    <h3>События</h3>
+    <div id="log" class="log"></div>
+  </div>
+</div>
+<script>
+const logEl = document.getElementById('log');
+const frameWrap = document.getElementById('frameWrap');
+const ws = new WebSocket(`ws://${location.host}/ws`);
+ws.binaryType = "arraybuffer";
+
+function log(msg){
+  const el = document.createElement('div');
+  el.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+  logEl.appendChild(el);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+let currentChallengeId = null;
+let currentFrame = null;
+
+ws.addEventListener('open', ()=>log('WS connected'));
+ws.addEventListener('close', ()=>log('WS closed'));
+
+ws.addEventListener('message', (e)=>{
+  const buf = new Uint8Array(e.data);
+  const typ = buf[0];
+  if(typ === 1){
+    const conf = (buf[1]<<8) | buf[2];
+    const idLen = buf[3];
+    const id = new TextDecoder().decode(buf.slice(4, 4+idLen));
+    log(`ServerEvent: result for ${id} → confidence ${conf}%`);
+    if (currentFrame && id === currentChallengeId) {
+      currentFrame.contentWindow.postMessage({type:'captcha:serverData', data:{result:{challenge_id:id, confidence_percent:conf}}}, '*');
+    }
+  }
+});
+
+window.addEventListener('message', (e)=>{
+  if (!e.data || e.data.type !== 'captcha:sendData') return;
+  const {challenge_id, packed} = e.data;
+  currentChallengeId = challenge_id || currentChallengeId;
+  if (!currentChallengeId) return;
+  const idBytes = new TextEncoder().encode(currentChallengeId);
+  const out = new Uint8Array(2 + 1 + idBytes.length);
+  out[0] = packed & 0xFF;
+  out[1] = (packed >> 8) & 0x3F;
+  out[2] = idBytes.length;
+  out.set(idBytes, 3);
+  ws.send(out);
+});
+
+document.getElementById('new').addEventListener('click', async ()=>{
+  const complexity = Math.max(0, Math.min(100, parseInt(document.getElementById('complexity').value||'0',10)));
+  const resp = await fetch(`/new?complexity=${complexity}`).then(r=>r.json());
+  const {challenge_id, html} = resp;
+  currentChallengeId = challenge_id;
+  frameWrap.innerHTML = '';
+  const iframe = document.createElement('iframe');
+  iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+  currentFrame = iframe;
+  frameWrap.appendChild(iframe);
+  iframe.contentWindow.document.open();
+  iframe.contentWindow.document.write(html);
+  iframe.contentWindow.document.close();
+});
+</script>
+</body>
+</html>
